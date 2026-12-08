@@ -2,26 +2,25 @@
 
 Cuponomia is a coupon platform built as a small event-driven microservices system. It separates coupon administration from checkout validation, publishes coupon changes through Kafka, and keeps a local coupon projection in the validation service so checkout can stay fast and resilient.
 
-## Live Demo Flow
+## Demo Flow
 
-The project is designed to be explored through Swagger:
+The demo runs locally with Docker Compose (see [Run Locally](#run-locally)) and is explored through Swagger:
 
-- Production Swagger target: `https://cuponomia.maxsueleinstein.dev`
 - Management API Swagger: `http://localhost:8081/swagger-ui.html`
 - Validation API Swagger: `http://localhost:8082/swagger-ui.html`
 - Root redirects: `http://localhost:8081/` and `http://localhost:8082/` open each service's Swagger UI.
 - Recruiter guide: [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md)
-- The published Swagger includes links back to this README and the demo guide, so reviewers can move between the live API and documentation quickly.
-
-### Production Demo Constraint
-
-The repository keeps the architecture split into management and validation services. The published Render demo intentionally exposes a single Swagger from `coupon-management-service` because the free plan currently has one web service and one PostgreSQL database available for this project. To keep the recruiter demo usable inside that constraint, the management service also exposes a demo checkout endpoint in the same Swagger. Kafka can be disabled in this environment with `CUPONOMIA_KAFKA_ENABLED=false`.
+- Each Swagger includes links back to this README and the demo guide.
 
 Both Swagger UIs include ready-to-run request examples. The quickest path is:
 
-1. Open the management Swagger and inspect or create a coupon.
-2. Apply `MAX50` at checkout from the same published Swagger.
+1. Open the management Swagger and create a coupon.
+2. Apply that coupon at checkout in the validation Swagger. It becomes available there once the coupon event travels through Kafka, usually in under a second.
 3. Compare successful, invalid, inactive, and expired coupon scenarios.
+
+### Earlier Render Demo (Outdated)
+
+An earlier hosted demo ran only `coupon-management-service` on Render's free plan, with Kafka disabled (`CUPONOMIA_KAFKA_ENABLED=false`) and a demo checkout endpoint added to the management Swagger. That setup is outdated and is no longer documented or maintained here; there is currently no hosted demo.
 
 ## What This Project Demonstrates
 
@@ -65,7 +64,10 @@ Each service follows a layered structure:
 |   `-- src/main/java/.../interfaces
 |-- docs
 |   `-- DEMO_GUIDE.md
+|-- docker
+|   `-- postgres/init
 |-- docker-compose.yml
+|-- docker-compose.prod.yml
 |-- Dockerfile
 `-- pom.xml
 ```
@@ -75,16 +77,17 @@ Each service follows a layered structure:
 - Java 25
 - Spring Boot 4.0.6
 - Maven multi-module build
-- Kafka
-- PostgreSQL per service in Docker
+- Apache Kafka 4.3 (official `apache/kafka` image, KRaft mode, no ZooKeeper)
+- PostgreSQL: one database per service
 - H2 for local/test profiles where applicable
 - Springdoc OpenAPI / Swagger UI
 
 ## Run Locally
 
-Start the full stack:
+Create your local `.env` (it is ignored by Git; the example only holds development values) and start the full stack:
 
 ```bash
+cp .env.example .env
 docker compose up --build
 ```
 
@@ -92,15 +95,27 @@ Services:
 
 - Management API: `http://localhost:8081`
 - Validation API: `http://localhost:8082`
-- Kafka: `localhost:9092`
+- Kafka (host listener): `localhost:9092`
 - Management Postgres: `localhost:5432`, database `coupon_management`
 - Validation Postgres: `localhost:5433`, database `coupon_validation`
+
+The Docker stack starts with empty databases: the seeded demo coupons (`MAX50`, `BEMVINDO25`, ...) only exist in the `dev` profile with H2. Create a coupon through the management API first, as in [Example Requests](#example-requests).
 
 Run all tests:
 
 ```bash
 ./mvnw test
 ```
+
+Check the Compose files and the end-to-end event flow (management -> Kafka -> validation). Both scripts need Docker and PowerShell (`pwsh` on Linux/macOS):
+
+```powershell
+./scripts/test-compose.ps1
+./scripts/test-event-flow.ps1 -Build
+./scripts/test-event-flow.ps1 -ComposeFile docker-compose.prod.yml -ProjectName cuponomia-prod -Build
+```
+
+`test-event-flow.ps1` starts the stack, creates a coupon in the management service, waits until the validation service can apply it (which only happens after the event arrives through Kafka), and tears the stack down.
 
 Run one module locally:
 
@@ -109,23 +124,35 @@ Run one module locally:
 ./mvnw -pl coupon-validation-service -am spring-boot:run
 ```
 
-## Render Demo Environment
+## Hardened Compose Variant
 
-Use these variables for the single Swagger demo:
+`docker-compose.prod.yml` runs the same system with tighter settings, for a host where nothing but the services themselves should be reachable:
 
-```env
-SPRING_PROFILES_ACTIVE=docker
-SERVER_PORT=10000
-JAVA_OPTS=-Xmx512m
-MODULE=coupon-management-service
-CUPONOMIA_KAFKA_ENABLED=false
-SPRING_DATASOURCE_URL=jdbc:postgresql://<internal-database-host>:5432/<database-name>
-SPRING_DATASOURCE_USERNAME=<database-user>
-SPRING_DATASOURCE_PASSWORD=<database-password>
-KAFKA_BOOTSTRAP_SERVERS=localhost:9092
+| Service | Image | Notes |
+| --- | --- | --- |
+| `kafka` | `apache/kafka:4.3.2` | Single KRaft node, heap `-Xms256m -Xmx256m`, retention 7 days or 256 MB per partition. |
+| `postgres` | `postgres:16-alpine` | One instance with two databases, `coupon_management` and `coupon_validation`, each owned by its own user. Created by [docker/postgres/init](docker/postgres/init) on the first start of the volume. |
+| `coupon-management-service` | built locally from the `Dockerfile` | `JAVA_OPTS=-Xmx256m -XX:MaxMetaspaceSize=128m` |
+| `coupon-validation-service` | built locally from the `Dockerfile` | `JAVA_OPTS=-Xmx256m -XX:MaxMetaspaceSize=128m` |
+
+No service publishes a port on the host. Everything runs on the Docker network `cuponomia`; to reach a service, join that network, for example `docker run --rm --network cuponomia curlimages/curl http://coupon-management-service:8081/api/v1/coupons`.
+
+```bash
+cp .env.example .env   # replace the password placeholders
+docker compose -f docker-compose.prod.yml up -d --build
 ```
 
-`SPRING_DATASOURCE_URL` must include the `jdbc:` prefix. Render's internal PostgreSQL URL usually needs to be converted from `postgresql://...` to `jdbc:postgresql://...`.
+Variables (see [.env.example](.env.example)):
+
+| Variable | Purpose |
+| --- | --- |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` | Postgres superuser, for administration only. |
+| `MANAGEMENT_DB_PASSWORD` | Password of the `coupon_management` user. |
+| `VALIDATION_DB_PASSWORD` | Password of the `coupon_validation` user. |
+
+The per-service passwords are applied only when the Postgres volume is created. To change them later, use `ALTER ROLE` inside Postgres.
+
+The [Compose Checks workflow](.github/workflows/compose-checks.yml) validates both Compose files and runs the end-to-end event flow against each of them on every pull request. No image is published to a registry.
 
 ## Main Endpoints
 
@@ -138,11 +165,11 @@ Management service, port `8081`:
 | `GET` | `/api/v1/coupons/{code}` | Get coupon by code |
 | `PATCH` | `/api/v1/coupons/{code}/deactivate` | Deactivate coupon |
 
-Single Swagger demo endpoint, exposed by the management service in production:
+Demo checkout endpoint kept in the management service (from the earlier Render demo; the full stack uses the validation service for checkout):
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `POST` | `/api/v1/checkout/apply-coupon` | Validate and apply a coupon for the free Render demo |
+| `POST` | `/api/v1/checkout/apply-coupon` | Validate and apply a coupon against the management database |
 
 Validation service, port `8082`:
 
@@ -171,13 +198,13 @@ curl -X POST http://localhost:8081/api/v1/coupons \
   }'
 ```
 
-Apply the seeded `MAX50` coupon:
+Apply it in the validation service, after the coupon event arrives through Kafka:
 
 ```bash
 curl -X POST http://localhost:8082/api/v1/checkout/apply-coupon \
   -H "Content-Type: application/json" \
   -d '{
-    "couponCode": "MAX50",
+    "couponCode": "RECRUITER50",
     "clientId": "recruiter-demo",
     "orderTotal": 16000.00
   }'

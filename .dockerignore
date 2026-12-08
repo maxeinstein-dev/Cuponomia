@@ -11,3 +11,8 @@ README.md
 docker-compose.yml
 .gitignore
 .gitattributes
+.env
+.env.*
+docker-compose.prod.yml
+docker/
+scripts/

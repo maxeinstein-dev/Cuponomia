@@ -22,7 +22,7 @@ docker compose up --build
 
 This starts Kafka (official `apache/kafka` image, KRaft mode), one PostgreSQL per service, and both services. Wait until both services log `Started`.
 
-The Docker stack starts with empty databases. The seeded coupons listed in step 3 only exist when the services run with the `dev` profile (H2), for example with `./mvnw -pl coupon-management-service -am spring-boot:run`.
+On startup the management service creates the demo coupons listed in step 3 and publishes their events, so they are available in both services a few seconds after the stack is up.
 
 ## 2. Open Swagger
 
@@ -46,7 +46,7 @@ Open the management Swagger and run:
 GET /api/v1/coupons
 ```
 
-With the `dev` profile, these seeded coupons are available:
+These demo coupons are created on startup:
 
 | Code | Scenario |
 | --- | --- |
@@ -55,7 +55,7 @@ With the `dev` profile, these seeded coupons are available:
 | `EXPIRADO20` | Expired coupon scenario. |
 | `INATIVO30` | Inactive coupon scenario. |
 
-With Docker Compose the list starts empty; create a coupon in the next step.
+Try `MAX50` at checkout right away (step 5 shows the request), or create your own coupon in the next step.
 
 ## 4. Create A Coupon
 
@@ -94,7 +94,7 @@ In the validation Swagger, run:
 POST /api/v1/checkout/apply-coupon
 ```
 
-Use the coupon you just created:
+Use the coupon you just created (or `MAX50`, which gives the same result):
 
 ```json
 {
@@ -125,7 +125,7 @@ Use the same checkout endpoint with these variations:
 | Deactivate the coupon with `PATCH /api/v1/coupons/{code}/deactivate` in the management Swagger, then apply it again | Invalid because the coupon is inactive, once the deactivation event reaches the validation service. |
 | Create a coupon with `expiresAt` in the past, then apply it | Invalid because the coupon is expired. |
 
-With the `dev` profile, `EXPIRADO20` and `INATIVO30` cover the expired and inactive scenarios directly.
+`EXPIRADO20` and `INATIVO30` cover the expired and inactive scenarios directly.
 
 ## 7. What To Discuss In An Interview
 

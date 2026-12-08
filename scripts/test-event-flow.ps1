@@ -108,6 +108,27 @@ try {
         (Invoke-StackHttp $network "GET" "$validation/swagger-ui.html" $null).Status -in @(200, 302)
     }
 
+    # Cupons de demonstracao: criados pelo management na subida e propagados pelo Kafka.
+    $seedCheckout = @{ couponCode = "MAX50"; clientId = "e2e-seed"; orderTotal = 16000.00 } | ConvertTo-Json -Compress
+    $script:lastCheckout = $null
+    Wait-Until "validation aplicar o cupom de demonstracao MAX50" $EventTimeoutSeconds {
+        $script:lastCheckout = Invoke-StackHttp $network "POST" "$validation/api/v1/checkout/apply-coupon" $seedCheckout
+        if ($script:lastCheckout.Status -ne 200) {
+            return $false
+        }
+        $result = $script:lastCheckout.Body | ConvertFrom-Json
+        return ($result.valid -eq $true -and [decimal]$result.discountApplied -eq 8000)
+    }
+
+    $inactiveCheckout = @{ couponCode = "INATIVO30"; clientId = "e2e-seed"; orderTotal = 100.00 } | ConvertTo-Json -Compress
+    Wait-Until "validation recusar o cupom de demonstracao INATIVO30 (desativado)" $EventTimeoutSeconds {
+        $script:lastCheckout = Invoke-StackHttp $network "POST" "$validation/api/v1/checkout/apply-coupon" $inactiveCheckout
+        if ($script:lastCheckout.Status -ne 200) {
+            return $false
+        }
+        return (($script:lastCheckout.Body | ConvertFrom-Json).valid -eq $false)
+    }
+
     $code = "E2E" + (Get-Date -Format "MMddHHmmss")
     $coupon = @{
         code          = $code

@@ -99,7 +99,7 @@ Services:
 - Management Postgres: `localhost:5432`, database `coupon_management`
 - Validation Postgres: `localhost:5433`, database `coupon_validation`
 
-The Docker stack starts with empty databases: the seeded demo coupons (`MAX50`, `BEMVINDO25`, ...) only exist in the `dev` profile with H2. Create a coupon through the management API first, as in [Example Requests](#example-requests).
+On startup the management service creates the demo coupons `MAX50`, `BEMVINDO25`, `EXPIRADO20` and `INATIVO30` (when they do not exist yet) through its own use cases, so the coupon events reach the validation service through Kafka as well. Set `CUPONOMIA_SEED_DEMO_COUPONS=false` to start with empty databases. Coupons that already exist are left untouched across restarts.
 
 Run all tests:
 

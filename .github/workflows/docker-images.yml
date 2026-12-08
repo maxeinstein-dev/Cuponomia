@@ -1,0 +1,99 @@
+name: Docker Images
+
+# Em pull request: valida os arquivos compose, roda o fluxo de evento com a stack
+# completa e constroi as imagens linux/arm64 sem publicar.
+# Em push para master: o mesmo, e publica as imagens no GHCR.
+
+on:
+    push:
+        branches:
+            - master
+        paths-ignore:
+            - "**/*.md"
+    pull_request:
+        branches:
+            - master
+        paths-ignore:
+            - "**/*.md"
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: docker-images-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    compose:
+        name: Compose e fluxo de evento
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+
+            - name: Regras dos arquivos compose
+              shell: pwsh
+              run: ./scripts/test-compose.ps1
+
+            - name: Fluxo management -> Kafka -> validation (docker-compose.yml)
+              shell: pwsh
+              run: ./scripts/test-event-flow.ps1 -Build
+
+            - name: Fluxo management -> Kafka -> validation (docker-compose.prod.yml)
+              shell: pwsh
+              run: ./scripts/test-event-flow.ps1 -ComposeFile docker-compose.prod.yml -ProjectName cuponomia-prod -Build
+
+    image:
+        name: Imagem arm64 (${{ matrix.module }})
+        # Runner ARM nativo, gratuito para repositorio publico: evita compilar Java sob QEMU.
+        runs-on: ubuntu-24.04-arm
+        permissions:
+            contents: read
+            packages: write
+        strategy:
+            fail-fast: false
+            matrix:
+                module:
+                    - coupon-management-service
+                    - coupon-validation-service
+        env:
+            PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@v3
+
+            - name: Login no GHCR
+              if: env.PUBLISH == 'true'
+              uses: docker/login-action@v3
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Tags e labels
+              id: meta
+              uses: docker/metadata-action@v5
+              with:
+                  images: ghcr.io/maxeinstein-dev/cuponomia-${{ matrix.module }}
+                  tags: |
+                      type=raw,value=latest,enable={{is_default_branch}}
+                      type=sha,prefix=sha-,format=short
+
+            - name: Build linux/arm64${{ env.PUBLISH == 'true' && ' e push' || ' (sem push)' }}
+              uses: docker/build-push-action@v6
+              with:
+                  context: .
+                  platforms: linux/arm64
+                  build-args: |
+                      MODULE=${{ matrix.module }}
+                  push: ${{ env.PUBLISH == 'true' }}
+                  tags: ${{ steps.meta.outputs.tags }}
+                  labels: ${{ steps.meta.outputs.labels }}
+                  cache-from: type=gha,scope=${{ matrix.module }}-arm64
+                  cache-to: type=gha,mode=max,scope=${{ matrix.module }}-arm64

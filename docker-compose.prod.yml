@@ -1,0 +1,113 @@
+# Variante endurecida da stack: mesmos servicos, sem nenhuma porta publicada no host,
+# heap da JVM limitado e um Postgres unico com banco e usuario proprios por servico.
+# Tudo conversa pela rede Docker "cuponomia"; para chegar aos servicos, entre nessa rede
+# (por exemplo: docker run --rm --network cuponomia curlimages/curl ...).
+#
+#   cp .env.example .env   # e troque os placeholders de senha
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# As imagens sao construidas localmente a partir do Dockerfile (nenhuma e publicada em registry).
+services:
+  kafka:
+    image: apache/kafka:4.3.2
+    environment:
+      # Identificador do cluster KRaft (gerado com kafka-storage.sh random-uuid); nao e segredo.
+      CLUSTER_ID: 8OXtl8uVRZ6F9dy47S0omg
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Retencao: 7 dias ou 256 MB por particao, o que vier primeiro.
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_RETENTION_BYTES: 268435456
+      KAFKA_LOG_SEGMENT_BYTES: 67108864
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx256m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9092"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Um Postgres para os dois servicos: cada um tem banco e usuario proprios,
+  # criados por docker/postgres/init na primeira inicializacao do volume.
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      MANAGEMENT_DB_PASSWORD: ${MANAGEMENT_DB_PASSWORD:?}
+      VALIDATION_DB_PASSWORD: ${VALIDATION_DB_PASSWORD:?}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  coupon-management-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: coupon-management-service
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/coupon_management
+      SPRING_DATASOURCE_USERNAME: coupon_management
+      SPRING_DATASOURCE_PASSWORD: ${MANAGEMENT_DB_PASSWORD:?}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JAVA_OPTS: -Xmx256m -XX:MaxMetaspaceSize=128m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  coupon-validation-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: coupon-validation-service
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/coupon_validation
+      SPRING_DATASOURCE_USERNAME: coupon_validation
+      SPRING_DATASOURCE_PASSWORD: ${VALIDATION_DB_PASSWORD:?}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JAVA_OPTS: -Xmx256m -XX:MaxMetaspaceSize=128m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  default:
+    name: cuponomia
+
+volumes:
+  kafka-data:
+  postgres-data:

@@ -2,37 +2,29 @@
 
 This guide is the fastest way to evaluate Cuponomia from a browser using Swagger UI.
 
-Published Swagger target:
+## Full Demo With Kafka
 
-```text
-https://cuponomia.maxsueleinstein.dev
-```
+Cuponomia is implemented as two services, and the demo runs both of them:
 
-The production domain should open Swagger directly, matching the same behavior used by the Stratega back-end demo. The static portfolio remains the central place for project cards and navigation.
+- `coupon-management-service`: creates and manages coupons, publishes coupon events to Kafka.
+- `coupon-validation-service`: consumes coupon events into its own projection and validates checkout usage.
 
-## Production Demo Constraint
+Each service owns its database. A coupon created in the management service reaches the validation service only through a Kafka event, so the demo shows the event-driven flow end to end.
 
-Cuponomia is implemented as two services in this repository:
-
-- `coupon-management-service`: creates and manages coupons, publishes coupon events.
-- `coupon-validation-service`: consumes coupon events and validates checkout usage.
-
-The published demo uses one Render web service and one PostgreSQL database to keep the setup within the free plan. For that reason, the production Swagger consolidates the recruiter flow in `coupon-management-service` and includes a demo checkout endpoint there. The separated microservice architecture remains visible in the source code, Docker Compose setup, and local demo flow.
+The demo runs locally with Docker Compose. There is currently no hosted demo: the earlier Render deployment, which ran only the management service with Kafka disabled, is outdated.
 
 ## 1. Start The Stack
 
 ```bash
+cp .env.example .env
 docker compose up --build
 ```
 
-Wait until both services and both PostgreSQL containers are healthy.
+This starts Kafka (official `apache/kafka` image, KRaft mode), one PostgreSQL per service, and both services. Wait until both services log `Started`.
+
+On startup the management service creates the demo coupons listed in step 3 and publishes their events, so they are available in both services a few seconds after the stack is up.
 
 ## 2. Open Swagger
-
-Production:
-
-- Root URL: `https://cuponomia.maxsueleinstein.dev/`
-- Swagger URL: `https://cuponomia.maxsueleinstein.dev/swagger-ui.html`
 
 Management service:
 
@@ -46,7 +38,7 @@ Validation service:
 
 The root URL of each service redirects to its Swagger UI, so reviewers can open the service base URL without memorizing the Swagger path.
 
-## 3. Inspect Seed Coupons
+## 3. Inspect Coupons
 
 Open the management Swagger and run:
 
@@ -54,7 +46,7 @@ Open the management Swagger and run:
 GET /api/v1/coupons
 ```
 
-Useful seeded coupons:
+These demo coupons are created on startup:
 
 | Code | Scenario |
 | --- | --- |
@@ -62,6 +54,8 @@ Useful seeded coupons:
 | `BEMVINDO25` | Fixed discount coupon. |
 | `EXPIRADO20` | Expired coupon scenario. |
 | `INATIVO30` | Inactive coupon scenario. |
+
+Try `MAX50` at checkout right away (step 5 shows the request), or create your own coupon in the next step.
 
 ## 4. Create A Coupon
 
@@ -90,21 +84,21 @@ Use the request example already available in Swagger:
 
 If you run this request more than once, change `code` to a new value because coupon codes are unique.
 
-## 5. Apply A Coupon At Checkout
+The management service saves the coupon and publishes a `CouponChangedEvent` to the `coupon.events` topic. The validation service consumes it and stores the coupon in its own database, usually in under a second.
 
-In production, use the same published Swagger. Locally, use the validation Swagger if the full Docker Compose stack is running.
+## 5. Apply The Coupon At Checkout
 
-Run:
+In the validation Swagger, run:
 
 ```http
 POST /api/v1/checkout/apply-coupon
 ```
 
-Use the Swagger example:
+Use the coupon you just created (or `MAX50`, which gives the same result):
 
 ```json
 {
-  "couponCode": "MAX50",
+  "couponCode": "RECRUITER50",
   "clientId": "recruiter-demo",
   "orderTotal": 16000.00
 }
@@ -116,16 +110,22 @@ Expected result:
 - `discountApplied`: `8000.00`
 - `finalTotal`: `8000.00`
 
+A `404` here means the event has not been consumed yet: wait a moment and try again.
+
+The same flow is automated in `scripts/test-event-flow.ps1`, which runs it against `docker-compose.yml` or `docker-compose.prod.yml` and is part of CI.
+
 ## 6. Try Failure Scenarios
 
 Use the same checkout endpoint with these variations:
 
 | Payload Change | Expected Result |
 | --- | --- |
-| `"orderTotal": 100.00` with `MAX50` | Invalid because the order total is below the minimum value. |
-| `"couponCode": "EXPIRADO20"` | Invalid because the coupon is expired. |
-| `"couponCode": "INATIVO30"` | Invalid because the coupon is inactive. |
-| Reuse `MAX50` with the same `clientId` | Invalid if the coupon is configured as single-use and the first use was persisted. |
+| `"orderTotal": 100.00` | Invalid because the order total is below the minimum value. |
+| Reuse `RECRUITER50` with the same `clientId` | Invalid because the coupon is single-use per client and the first use was persisted. |
+| Deactivate the coupon with `PATCH /api/v1/coupons/{code}/deactivate` in the management Swagger, then apply it again | Invalid because the coupon is inactive, once the deactivation event reaches the validation service. |
+| Create a coupon with `expiresAt` in the past, then apply it | Invalid because the coupon is expired. |
+
+`EXPIRADO20` and `INATIVO30` cover the expired and inactive scenarios directly.
 
 ## 7. What To Discuss In An Interview
 

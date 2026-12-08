@@ -9,3 +9,9 @@ spring:
     hibernate:
       ddl-auto: update
     show-sql: false
+
+cuponomia:
+  seed:
+    # Cria MAX50, BEMVINDO25, EXPIRADO20 e INATIVO30 se ainda nao existirem,
+    # publicando os eventos para o coupon-validation-service.
+    demo-coupons: ${CUPONOMIA_SEED_DEMO_COUPONS:true}

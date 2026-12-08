@@ -1,0 +1,46 @@
+name: Compose Checks
+
+# Valida os arquivos compose e roda o fluxo do docs/DEMO_GUIDE.md com a stack completa:
+# cupom criado no management chega ao validation pelo Kafka.
+# Nenhuma imagem e publicada: o compose constroi as imagens localmente.
+
+on:
+    push:
+        branches:
+            - master
+        paths-ignore:
+            - "**/*.md"
+    pull_request:
+        branches:
+            - master
+        paths-ignore:
+            - "**/*.md"
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: compose-checks-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    compose:
+        name: Compose e fluxo de evento
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+
+            - name: Regras dos arquivos compose
+              shell: pwsh
+              run: ./scripts/test-compose.ps1
+
+            - name: Fluxo management -> Kafka -> validation (docker-compose.yml)
+              shell: pwsh
+              run: ./scripts/test-event-flow.ps1 -Build
+
+            - name: Fluxo management -> Kafka -> validation (docker-compose.prod.yml)
+              shell: pwsh
+              run: ./scripts/test-event-flow.ps1 -ComposeFile docker-compose.prod.yml -ProjectName cuponomia-prod -Build

@@ -126,7 +126,7 @@ foreach ($file in $changedFiles) {
         continue
     }
 
-    if ($file -match "^(Dockerfile|docker-compose\.yml|scripts/|\.githooks/)") {
+    if ($file -match "^(Dockerfile|docker-compose\.yml|scripts/|\.githooks/|site/)") {
         continue
     }
 
@@ -142,7 +142,7 @@ if ($runAll) {
     Write-Host "Affected modules: $moduleList"
     $mavenArgs = @("-pl", $moduleList, "-am", "test")
 } else {
-    Write-Host "Only documentation, hook, script, or comment-only changes detected. Skipping tests."
+    Write-Host "Only documentation, static site, hook, script, or comment-only changes detected. Skipping tests."
     exit 0
 }
 

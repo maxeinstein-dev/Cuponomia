@@ -126,7 +126,7 @@ foreach ($file in $changedFiles) {
         continue
     }
 
-    if ($file -match "^(Dockerfile|docker-compose\.yml|scripts/|\.githooks/|site/)") {
+    if ($file -match "^(Dockerfile|docker-compose\.yml|scripts/|\.githooks/|site/|tests/site/)") {
         continue
     }
 

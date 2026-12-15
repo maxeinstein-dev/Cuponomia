@@ -1,0 +1,39 @@
+name: Site Tests
+
+# site/ is the Cloudflare Pages output for cuponomia.maxsueleinstein.dev, which now only redirects
+# to maxsueleinstein.dev/cuponomia/. These tests pin that redirect.
+
+on:
+    push:
+        branches:
+            - master
+        paths:
+            - "site/**"
+            - "tests/site/**"
+            - ".github/workflows/site-tests.yml"
+    pull_request:
+        branches:
+            - master
+        paths:
+            - "site/**"
+            - "tests/site/**"
+            - ".github/workflows/site-tests.yml"
+
+permissions:
+    contents: read
+
+jobs:
+    site-tests:
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+
+            - name: Set up Node
+              uses: actions/setup-node@v4
+              with:
+                  node-version: "24"
+
+            - name: Run site tests
+              run: node --test "tests/site/*.test.mjs"
